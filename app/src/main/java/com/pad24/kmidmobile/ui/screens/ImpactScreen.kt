@@ -1,5 +1,18 @@
 package com.pad24.kmidmobile.ui.screens
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.pad24.kmidmobile.data.remote.BeritaDto
+import com.pad24.kmidmobile.ui.components.EmptyBox
+import com.pad24.kmidmobile.ui.components.ErrorBox
+import com.pad24.kmidmobile.ui.components.LoadingBox
+import com.pad24.kmidmobile.ui.components.RemoteImage
+import com.pad24.kmidmobile.ui.viewmodel.KontenViewModel
+import com.pad24.kmidmobile.ui.viewmodel.UiState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -33,7 +46,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.pad24.kmidmobile.data.SampleContent
-import com.pad24.kmidmobile.data.model.LidmWork
 import com.pad24.kmidmobile.data.model.Partner
 import com.pad24.kmidmobile.data.model.Tone
 import com.pad24.kmidmobile.ui.components.CenteredHero
@@ -50,18 +62,23 @@ import com.pad24.kmidmobile.ui.components.toneAccent
 import com.pad24.kmidmobile.ui.navigation.Screen
 import com.pad24.kmidmobile.ui.theme.KmidColors
 
-private const val WORKS_PER_PAGE = 3
 
 /**
  * Impact: hero -> section biru (kartu Prestasi Tertinggi + Pusat Inkubasi LIDM)
  * -> Prestasi LIDM (paginasi) -> KMID Partnership -> footer.
  */
 @Composable
-fun ImpactScreen(onNavigate: (Screen) -> Unit) {
-    var page by rememberSaveable { mutableIntStateOf(0) }
-    val works = SampleContent.lidmWorks
-    val pageCount = (works.size + WORKS_PER_PAGE - 1) / WORKS_PER_PAGE
-    val shown = works.drop(page * WORKS_PER_PAGE).take(WORKS_PER_PAGE)
+fun ImpactScreen(
+    onNavigate: (Screen) -> Unit,
+    onOpenBerita: (slug: String) -> Unit = {},
+    vm: KontenViewModel = viewModel(),
+) {
+    var page by rememberSaveable { mutableIntStateOf(0) } // 0-based untuk Pagination, API 1-based
+
+    // Prestasi LIDM = berita kategori prestasi dari backend (6 per halaman).
+    LaunchedEffect(page) { vm.loadImpact(page + 1) }
+    val prestasiState by vm.impact.collectAsStateWithLifecycle()
+    val prestasi = (prestasiState as? UiState.Success)?.data
 
     LazyColumn {
         item {
@@ -83,11 +100,16 @@ fun ImpactScreen(onNavigate: (Screen) -> Unit) {
             SectionTitle("Prestasi LIDM", color = KmidColors.Ink, uppercase = false)
             Spacer(Modifier.height(20.dp))
         }
-        items(shown.size, key = { "work-$page-$it" }) { i ->
-            WorkCard(shown[i])
+        when (val st = prestasiState) {
+            UiState.Loading -> item { LoadingBox() }
+            is UiState.Error -> item { ErrorBox(st.message, onRetry = { vm.loadImpact(page + 1) }) }
+            is UiState.Success -> if (st.data.prestasi.isEmpty()) item { EmptyBox("Belum ada data prestasi.") }
+        }
+        items(prestasi?.prestasi.orEmpty(), key = { "work-${it.id}" }) { b ->
+            WorkCard(b, onClick = { onOpenBerita(b.slug) })
             Spacer(Modifier.height(12.dp))
         }
-        item { Pagination(pageCount, page, onChange = { page = it }) }
+        item { Pagination(prestasi?.prestasiMeta?.lastPage ?: 1, page, onChange = { page = it }) }
 
         item {
             Spacer(Modifier.height(32.dp))
@@ -148,16 +170,17 @@ private fun DivisionChip(text: String) {
 }
 
 @Composable
-private fun WorkCard(w: LidmWork) {
-    KmidCard(Modifier.padding(horizontal = 20.dp)) {
+private fun WorkCard(b: BeritaDto, onClick: () -> Unit) {
+    KmidCard(Modifier.padding(horizontal = 20.dp).clickable(onClick = onClick)) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Tag(w.tag, Tone.ORANGE)
+                Tag(b.badge.ifBlank { b.kategoriLabel }, Tone.ORANGE)
                 Spacer(Modifier.weight(1f))
                 KBadge()
             }
-            Text(w.title, style = MaterialTheme.typography.titleLarge, color = KmidColors.Ink)
-            Text(w.description, style = MaterialTheme.typography.bodySmall, color = KmidColors.Muted)
+            RemoteImage(b.coverUrl, Modifier.fillMaxWidth().aspectRatio(16f / 9f), b.judul)
+            Text(b.judul, style = MaterialTheme.typography.titleLarge, color = KmidColors.Ink)
+            b.ringkasan?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = KmidColors.Muted) }
         }
     }
 }

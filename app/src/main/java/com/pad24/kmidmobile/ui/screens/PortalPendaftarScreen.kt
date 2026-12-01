@@ -1,5 +1,21 @@
 package com.pad24.kmidmobile.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.pad24.kmidmobile.data.remote.ApiClient
+import com.pad24.kmidmobile.data.remote.OprecResponse
+import com.pad24.kmidmobile.data.remote.SlotDto
+import com.pad24.kmidmobile.ui.components.ErrorBox
+import com.pad24.kmidmobile.ui.components.LoadingBox
+import com.pad24.kmidmobile.ui.viewmodel.OprecForm
+import com.pad24.kmidmobile.ui.viewmodel.OprecViewModel
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -52,7 +68,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pad24.kmidmobile.R
 import com.pad24.kmidmobile.data.SampleContent
-import com.pad24.kmidmobile.data.model.InterviewSlot
 import com.pad24.kmidmobile.ui.components.DrawableHeroBackground
 import com.pad24.kmidmobile.ui.components.KmidButton
 import com.pad24.kmidmobile.ui.components.KmidFooter
@@ -61,37 +76,83 @@ import com.pad24.kmidmobile.ui.theme.KmidColors
 
 /**
  * Portal Pendaftar KMID (Form Oprec & Jadwal Wawancara).
- * Versi Android / Mobile responsif yang disesuaikan dari desain Desktop 4 halaman.
+ * Tersambung ke API: GET/POST/DELETE /api/v1/oprec dan POST /api/v1/oprec/jadwal.
+ * Aturan sama dengan web: daftar/ubah/batal hanya selama periode berlangsung dan status "Mendaftar".
  */
 @Composable
-fun PortalPendaftarScreen(onNavigate: (Screen) -> Unit) {
+fun PortalPendaftarScreen(
+    onNavigate: (Screen) -> Unit,
+    onLoginClick: () -> Unit = {},
+    vm: OprecViewModel = viewModel(),
+) {
     val context = LocalContext.current
-    var selectedPortalTab by remember { mutableIntStateOf(0) } // 0: Form Oprec, 1: Jadwal Wawancara
+    val loggedIn by ApiClient.loggedIn.collectAsStateWithLifecycle()
+    val ui by vm.state.collectAsStateWithLifecycle()
+    var selectedPortalTab by rememberSaveable { mutableIntStateOf(0) } // 0: Form Oprec, 1: Jadwal Wawancara
 
     // State Form Oprec
-    var currentStep by remember { mutableIntStateOf(0) } // 0: Step A, 1: Step B, 2: Step C
-    var namaLengkap by remember { mutableStateOf("") }
-    var nim by remember { mutableStateOf("") }
-    var asalProdi by remember { mutableStateOf("") }
+    var currentStep by rememberSaveable { mutableIntStateOf(0) } // 0: Step A, 1: Step B, 2: Step C
+    var namaLengkap by rememberSaveable { mutableStateOf("") }
+    var nim by rememberSaveable { mutableStateOf("") }
+    var asalProdi by rememberSaveable { mutableStateOf("") }
 
-    var pilihanDivisi1 by remember { mutableStateOf("Media Creative") }
-    var alasanDivisi1 by remember { mutableStateOf("") }
-    var pilihanDivisi2 by remember { mutableStateOf("IPDP") }
-    var alasanDivisi2 by remember { mutableStateOf("") }
+    var pilihanDivisi1 by rememberSaveable { mutableStateOf("Media Creative") }
+    var alasanDivisi1 by rememberSaveable { mutableStateOf("") }
+    // Web baru menyimpan 1 pilihan divisi. Pilihan kedua tetap tampil, belum dikirim ke server.
+    var pilihanDivisi2 by rememberSaveable { mutableStateOf("IPDP") }
+    var alasanDivisi2 by rememberSaveable { mutableStateOf("") }
 
-    var cvFileName by remember { mutableStateOf<String?>(null) }
-    var portfolioFileName by remember { mutableStateOf<String?>(null) }
-    var nomorWhatsapp by remember { mutableStateOf("") }
+    var cvUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var portoUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    var nomorWhatsapp by rememberSaveable { mutableStateOf("") }
 
     // State Jadwal Wawancara
-    var selectedTimeSlot by remember { mutableStateOf("10:15–10:30") }
+    var selectedSlotId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var showBatalDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(loggedIn) { if (loggedIn) vm.load() }
+    LaunchedEffect(Unit) {
+        vm.messages.collect { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+    }
+
+    // Isi form dengan data yang sudah tersimpan di server (mode ubah data).
+    val data = ui.data
+    val pendaftar = data?.pendaftar
+    LaunchedEffect(pendaftar) {
+        if (pendaftar != null) {
+            namaLengkap = pendaftar.namaLengkap
+            nim = pendaftar.nim
+            asalProdi = pendaftar.asalProdi
+            pilihanDivisi1 = pendaftar.divisi
+            alasanDivisi1 = pendaftar.alasan.orEmpty()
+            nomorWhatsapp = pendaftar.noWhatsapp.orEmpty()
+            cvUri = null
+            portoUri = null
+        } else if (namaLengkap.isBlank()) {
+            namaLengkap = ApiClient.tokens.userName.orEmpty()
+        }
+        selectedSlotId = data?.slots?.firstOrNull { it.dipilih }?.id
+        if (data?.isBerkasDiterima == true) selectedPortalTab = 1
+    }
+
+    // File picker (Storage Access Framework, tanpa izin storage).
+    val cvPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) cvUri = uri }
+    val portoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) portoUri = uri }
+
+    if (!loggedIn) {
+        LoginRequiredCard(onLoginClick = onLoginClick, onNavigate = onNavigate)
+        return
+    }
 
     LazyColumn {
         item {
             DrawableHeroBackground {
                 Column(Modifier.fillMaxWidth()) {
                     // Header Portal User Info
-                    PortalUserHeader()
+                    PortalUserHeader(
+                        name = ApiClient.tokens.userName ?: "Pendaftar",
+                        subtitle = ApiClient.tokens.userEmail ?: "Akun mahasiswa",
+                    )
                     Spacer(Modifier.height(16.dp))
 
                     // Sub Navigation Tabs (Oprec vs Wawancara)
@@ -108,45 +169,88 @@ fun PortalPendaftarScreen(onNavigate: (Screen) -> Unit) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                if (selectedPortalTab == 0) {
-                    // TAB 1: Pendaftaran Oprec Staff KMID
-                    OprecFormCard(
-                        currentStep = currentStep,
-                        onStepChange = { currentStep = it },
-                        namaLengkap = namaLengkap,
-                        onNamaChange = { namaLengkap = it },
-                        nim = nim,
-                        onNimChange = { nim = it },
-                        asalProdi = asalProdi,
-                        onProdiChange = { asalProdi = it },
-                        pilihanDivisi1 = pilihanDivisi1,
-                        onDivisi1Change = { pilihanDivisi1 = it },
-                        alasanDivisi1 = alasanDivisi1,
-                        onAlasan1Change = { alasanDivisi1 = it },
-                        pilihanDivisi2 = pilihanDivisi2,
-                        onDivisi2Change = { pilihanDivisi2 = it },
-                        alasanDivisi2 = alasanDivisi2,
-                        onAlasan2Change = { alasanDivisi2 = it },
-                        cvFileName = cvFileName,
-                        onCvAttach = { cvFileName = "CV_AhmadTariq.pdf (1.2 MB)" },
-                        portfolioFileName = portfolioFileName,
-                        onPortfolioAttach = { portfolioFileName = "Portfolio_MediaCreative.pdf (4.5 MB)" },
-                        nomorWhatsapp = nomorWhatsapp,
-                        onWhatsappChange = { nomorWhatsapp = it },
-                        onSubmit = {
-                            Toast.makeText(context, "Pendaftaran Oprec Berhasil Dikirim!", Toast.LENGTH_LONG).show()
-                        },
-                    )
-                } else {
-                    // TAB 2: Pengisian Jadwal Wawancara
-                    InterviewScheduleCard(
-                        selectedTimeSlot = selectedTimeSlot,
-                        onSlotSelect = { selectedTimeSlot = it },
-                        onSubmit = {
-                            Toast.makeText(context, "Jadwal Wawancara ($selectedTimeSlot) Berhasil Dikirim!", Toast.LENGTH_LONG).show()
-                        },
-                    )
+                when {
+                    data == null && ui.loading -> LoadingBox()
+                    data == null -> ErrorBox(ui.error ?: "Gagal memuat data.", onRetry = { vm.load() })
+                    else -> {
+                        StatusPendaftaranCard(
+                            data = data,
+                            sending = ui.sending,
+                            onBatal = { showBatalDialog = true },
+                        )
+
+                        if (selectedPortalTab == 0) {
+                            if (data.bisaDiubah) {
+                                // TAB 1: Pendaftaran Oprec Staff KMID (daftar baru / ubah data)
+                                OprecFormCard(
+                                    currentStep = currentStep,
+                                    onStepChange = { currentStep = it },
+                                    namaLengkap = namaLengkap,
+                                    onNamaChange = { namaLengkap = it },
+                                    nim = nim,
+                                    onNimChange = { nim = it },
+                                    asalProdi = asalProdi,
+                                    onProdiChange = { asalProdi = it },
+                                    pilihanDivisi1 = pilihanDivisi1,
+                                    onDivisi1Change = { pilihanDivisi1 = it },
+                                    alasanDivisi1 = alasanDivisi1,
+                                    onAlasan1Change = { alasanDivisi1 = it },
+                                    pilihanDivisi2 = pilihanDivisi2,
+                                    onDivisi2Change = { pilihanDivisi2 = it },
+                                    alasanDivisi2 = alasanDivisi2,
+                                    onAlasan2Change = { alasanDivisi2 = it },
+                                    cvFileName = cvUri?.let { vm.displayName(it) }
+                                        ?: pendaftar?.cvUrl?.let { "Tersimpan: " + it.substringAfterLast('/') },
+                                    onCvAttach = { cvPicker.launch(CV_MIME) },
+                                    portfolioFileName = portoUri?.let { vm.displayName(it) }
+                                        ?: pendaftar?.portfolioUrl?.let { "Tersimpan: " + it.substringAfterLast('/') },
+                                    onPortfolioAttach = { portoPicker.launch(PORTO_MIME) },
+                                    nomorWhatsapp = nomorWhatsapp,
+                                    onWhatsappChange = { nomorWhatsapp = it },
+                                    onSubmit = {
+                                        vm.submit(
+                                            OprecForm(
+                                                namaLengkap = namaLengkap,
+                                                nim = nim,
+                                                asalProdi = asalProdi,
+                                                divisi = pilihanDivisi1,
+                                                alasan = alasanDivisi1,
+                                                noWhatsapp = nomorWhatsapp,
+                                                cvUri = cvUri,
+                                                portoUri = portoUri,
+                                            )
+                                        )
+                                    },
+                                )
+                                ui.fieldErrors.values.firstOrNull()?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, color = KmidColors.Red)
+                                }
+                            } else {
+                                InfoCard(
+                                    title = if (pendaftar == null) "Pendaftaran ditutup" else "Data terkunci",
+                                    text = if (pendaftar == null) {
+                                        data.pengaturan.alasanTutup ?: "Periode pendaftaran sudah ditutup."
+                                    } else {
+                                        "Berkasmu sudah diproses admin atau periode sudah ditutup, jadi data tidak bisa diubah lagi."
+                                    },
+                                )
+                            }
+                        } else {
+                            // TAB 2: Pengisian Jadwal Wawancara (aktif setelah Lolos Berkas)
+                            InterviewScheduleCard(
+                                nama = pendaftar?.namaLengkap ?: "-",
+                                divisi = pendaftar?.divisi ?: "-",
+                                hariLabel = data.slots.map { it.tanggalLabel }.distinct().joinToString(", ").ifBlank { "-" },
+                                slots = data.slots,
+                                selectedSlotId = selectedSlotId,
+                                enabled = data.isBerkasDiterima,
+                                onSlotSelect = { selectedSlotId = it },
+                                onSubmit = { selectedSlotId?.let(vm::pilihJadwal) },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -156,11 +260,124 @@ fun PortalPendaftarScreen(onNavigate: (Screen) -> Unit) {
             KmidFooter(onNavigate)
         }
     }
+
+    if (showBatalDialog) {
+        AlertDialog(
+            onDismissRequest = { showBatalDialog = false },
+            title = { Text("Batalkan pendaftaran?") },
+            text = { Text("Data dan berkas yang sudah kamu unggah akan dihapus. Kamu bisa daftar lagi selama periode masih dibuka.") },
+            confirmButton = {
+                TextButton(onClick = { showBatalDialog = false; vm.batal() }) { Text("Ya, batalkan", color = KmidColors.Red) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBatalDialog = false }) { Text("Tidak") }
+            },
+        )
+    }
+}
+
+private val CV_MIME = arrayOf(
+    "application/pdf",
+    "application/msword",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+)
+private val PORTO_MIME = arrayOf(
+    "application/pdf",
+    "application/zip",
+    "application/x-rar-compressed",
+    "application/vnd.rar",
+    "image/png",
+    "image/jpeg",
+)
+
+/** Belum login: arahkan ke layar Masuk. */
+@Composable
+private fun LoginRequiredCard(onLoginClick: () -> Unit, onNavigate: (Screen) -> Unit) {
+    LazyColumn {
+        item {
+            Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Portal Pendaftar", style = MaterialTheme.typography.headlineSmall, color = KmidColors.Ink, fontWeight = FontWeight.ExtraBold)
+                Text(
+                    "Silakan masuk terlebih dahulu dengan email UGM untuk mengakses Dashboard Pendaftaran (Oprec).",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = KmidColors.Muted,
+                )
+                KmidButton(text = "Masuk / Daftar", onClick = onLoginClick, modifier = Modifier.fillMaxWidth())
+            }
+        }
+        item {
+            Spacer(Modifier.height(32.dp))
+            KmidFooter(onNavigate)
+        }
+    }
+}
+
+/** Status pendaftaran + tombol batal (kalau masih boleh). */
+@Composable
+private fun StatusPendaftaranCard(data: OprecResponse, sending: Boolean, onBatal: () -> Unit) {
+    val p = data.pendaftar
+    val g = data.pengaturan
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (g.berlangsung) KmidColors.BlueSoft else KmidColors.OrangeSoft)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            when {
+                p != null -> "Status: ${p.status}"
+                g.berlangsung -> "Pendaftaran dibuka"
+                else -> "Pendaftaran ditutup"
+            },
+            style = MaterialTheme.typography.titleSmall,
+            color = KmidColors.Ink,
+            fontWeight = FontWeight.Bold,
+        )
+        when {
+            g.berlangsung && g.tanggalSelesaiLabel != null ->
+                Text("Batas pendaftaran: ${g.tanggalSelesaiLabel}", style = MaterialTheme.typography.bodySmall, color = KmidColors.Muted)
+            !g.berlangsung && g.alasanTutup != null ->
+                Text(g.alasanTutup, style = MaterialTheme.typography.bodySmall, color = KmidColors.Muted)
+        }
+        if (p?.interviewTime != null) {
+            Text("Wawancara: ${p.interviewDate.orEmpty()} ${p.interviewTime}", style = MaterialTheme.typography.bodySmall, color = KmidColors.Ink)
+        }
+        if (p != null && data.bisaDiubah) {
+            Text(
+                "Kamu masih bisa mengubah atau membatalkan pendaftaran selama periode berlangsung.",
+                style = MaterialTheme.typography.bodySmall,
+                color = KmidColors.Muted,
+            )
+            TextButton(onClick = onBatal, enabled = !sending) { Text("Batalkan pendaftaran", color = KmidColors.Red) }
+        }
+        if (p == null && g.persyaratan.isNotEmpty()) {
+            Text("Persyaratan:", style = MaterialTheme.typography.bodySmall, color = KmidColors.Ink, fontWeight = FontWeight.SemiBold)
+            g.persyaratan.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = KmidColors.Muted) }
+        }
+    }
+}
+
+@Composable
+private fun InfoCard(title: String, text: String) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .border(1.dp, KmidColors.Line, RoundedCornerShape(12.dp))
+            .padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(Icons.Filled.Lock, contentDescription = null, tint = KmidColors.Muted)
+        Text(title, style = MaterialTheme.typography.titleMedium, color = KmidColors.Ink, fontWeight = FontWeight.Bold)
+        Text(text, style = MaterialTheme.typography.bodySmall, color = KmidColors.Muted)
+    }
 }
 
 /** User Bar di bagian atas portal. */
 @Composable
-private fun PortalUserHeader() {
+private fun PortalUserHeader(name: String, subtitle: String) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -175,12 +392,12 @@ private fun PortalUserHeader() {
                 .background(KmidColors.Blue),
             contentAlignment = Alignment.Center,
         ) {
-            Text("T", style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
+            Text(name.take(1).uppercase(), style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
         }
         Spacer(Modifier.width(10.dp))
         Column {
-            Text("Tariq Hifzhillah", style = MaterialTheme.typography.titleSmall, color = KmidColors.Ink, fontWeight = FontWeight.Bold)
-            Text("Akun mahasiswa", style = MaterialTheme.typography.bodySmall, color = KmidColors.Muted)
+            Text(name, style = MaterialTheme.typography.titleSmall, color = KmidColors.Ink, fontWeight = FontWeight.Bold)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = KmidColors.Muted)
         }
         Spacer(Modifier.weight(1f))
         IconButton(onClick = {}) {
@@ -626,8 +843,13 @@ private fun StepCBerkasKontak(
 
 @Composable
 private fun InterviewScheduleCard(
-    selectedTimeSlot: String,
-    onSlotSelect: (String) -> Unit,
+    nama: String,
+    divisi: String,
+    hariLabel: String,
+    slots: List<SlotDto>,
+    selectedSlotId: Long?,
+    enabled: Boolean,
+    onSlotSelect: (Long) -> Unit,
     onSubmit: () -> Unit,
 ) {
     Card(
@@ -686,17 +908,17 @@ private fun InterviewScheduleCard(
 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("1. Nama Lengkap", style = MaterialTheme.typography.bodySmall, color = KmidColors.Ink, fontWeight = FontWeight.SemiBold)
-                    ReadOnlyFieldBox("Ahmad Tariq Hifzhillah")
+                    ReadOnlyFieldBox(nama)
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("2. Divisi yang Lolos", style = MaterialTheme.typography.bodySmall, color = KmidColors.Ink, fontWeight = FontWeight.SemiBold)
-                        ReadOnlyFieldBox("Media Creative")
+                        ReadOnlyFieldBox(divisi)
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text("3. Hari Wawancara", style = MaterialTheme.typography.bodySmall, color = KmidColors.Ink, fontWeight = FontWeight.SemiBold)
-                        ReadOnlyFieldBox("8 Oktober – 10 Oktober")
+                        ReadOnlyFieldBox(hariLabel)
                     }
                 }
             }
@@ -718,12 +940,27 @@ private fun InterviewScheduleCard(
                 }
                 Text("Pilih satu sesi wawancara. Durasi setiap sesi 15 menit.", style = MaterialTheme.typography.bodySmall, color = KmidColors.Muted)
 
-                // Time Slots Grid
-                TimeSlotGrid(
-                    slots = SampleContent.interviewSlots,
-                    selectedSlot = selectedTimeSlot,
-                    onSlotSelect = onSlotSelect,
-                )
+                when {
+                    !enabled -> Text(
+                        "Jadwal wawancara bisa dipilih setelah status berkasmu Lolos Berkas.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = KmidColors.OrangeText,
+                    )
+                    slots.isEmpty() -> Text(
+                        "Belum ada slot wawancara yang tersedia. Cek lagi nanti.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = KmidColors.Muted,
+                    )
+                    // Time Slots Grid, dikelompokkan per tanggal
+                    else -> slots.groupBy { it.tanggalLabel }.forEach { (tanggal, perHari) ->
+                        Text(tanggal, style = MaterialTheme.typography.bodySmall, color = KmidColors.Ink, fontWeight = FontWeight.SemiBold)
+                        TimeSlotGrid(
+                            slots = perHari,
+                            selectedSlotId = selectedSlotId,
+                            onSlotSelect = onSlotSelect,
+                        )
+                    }
+                }
             }
 
             Text(
@@ -734,7 +971,7 @@ private fun InterviewScheduleCard(
 
             KmidButton(
                 text = "Kirim Jadwal Wawancara →",
-                onClick = onSubmit,
+                onClick = { if (enabled && selectedSlotId != null) onSubmit() },
                 modifier = Modifier.fillMaxWidth(),
                 container = KmidColors.Blue,
             )
@@ -897,41 +1134,41 @@ private fun FileUploadBox(
 
 @Composable
 private fun TimeSlotGrid(
-    slots: List<InterviewSlot>,
-    selectedSlot: String,
-    onSlotSelect: (String) -> Unit,
+    slots: List<SlotDto>,
+    selectedSlotId: Long?,
+    onSlotSelect: (Long) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         slots.chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { slot ->
-                    val active = slot.timeRange == selectedSlot
+                    val active = slot.id == selectedSlotId
                     Row(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (active) KmidColors.BlueSoft else Color.White)
                             .border(1.5.dp, if (active) KmidColors.Blue else KmidColors.Line, RoundedCornerShape(10.dp))
-                            .clickable { onSlotSelect(slot.timeRange) }
+                            .clickable { onSlotSelect(slot.id) }
                             .padding(horizontal = 12.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(
                             selected = active,
-                            onClick = { onSlotSelect(slot.timeRange) },
+                            onClick = { onSlotSelect(slot.id) },
                             colors = RadioButtonDefaults.colors(selectedColor = KmidColors.Blue, unselectedColor = KmidColors.Muted),
                             modifier = Modifier.size(20.dp),
                         )
                         Spacer(Modifier.width(8.dp))
                         Column {
                             Text(
-                                slot.timeRange,
+                                slot.jam,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
                                 color = if (active) KmidColors.Blue else KmidColors.Ink,
                             )
                             Text(
-                                slot.duration,
+                                listOfNotNull("${slot.durasiMenit} menit", slot.mode, slot.lokasi).joinToString(" · "),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = KmidColors.Muted,
                             )
