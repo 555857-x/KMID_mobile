@@ -1,5 +1,21 @@
 package com.pad24.kmidmobile.ui.screens
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.pad24.kmidmobile.ui.components.EmptyBox
+import com.pad24.kmidmobile.ui.components.ErrorBox
+import com.pad24.kmidmobile.ui.components.LoadingBox
+import com.pad24.kmidmobile.ui.components.PengurusGrid
+import com.pad24.kmidmobile.ui.viewmodel.KontenViewModel
+import com.pad24.kmidmobile.ui.viewmodel.UiState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -73,7 +89,12 @@ import com.pad24.kmidmobile.ui.theme.KmidColors
  * -> galeri -> Visi & Misi (biru) -> Struktur Kepengurusan (Pembina, BPH, Kepala Divisi) -> footer.
  */
 @Composable
-fun AboutScreen(onNavigate: (Screen) -> Unit) {
+fun AboutScreen(onNavigate: (Screen) -> Unit, vm: KontenViewModel = viewModel()) {
+    // Struktur kepengurusan per periode dari backend (admin web > Kepengurusan).
+    var periode by rememberSaveable { mutableStateOf<Int?>(null) } // null = periode terbaru
+    LaunchedEffect(periode) { vm.loadKepengurusan(periode) }
+    val pengurusState by vm.kepengurusan.collectAsStateWithLifecycle()
+
     LazyColumn {
         item { AboutHero() }
 
@@ -110,18 +131,48 @@ fun AboutScreen(onNavigate: (Screen) -> Unit) {
             Spacer(Modifier.height(40.dp))
             SectionTitle("Struktur Kepengurusan")
         }
-        item { GroupHeader("Pembina Komunitas", Icons.Filled.Star) }
-        items(SampleContent.advisors.size) { i ->
-            AdvisorCard(SampleContent.advisors[i])
-            Spacer(Modifier.height(10.dp))
-        }
-        item { GroupHeader("Badan Pengurus Harian (BPH)", Icons.Filled.Person) }
-        items(SampleContent.bph.chunked(2).size) { r ->
-            MemberRow(SampleContent.bph.chunked(2)[r], filledTag = true)
-        }
-        item { GroupHeader("Kepala Divisi", Icons.Filled.Person) }
-        items(SampleContent.divisionHeads.chunked(2).size) { r ->
-            MemberRow(SampleContent.divisionHeads.chunked(2)[r], filledTag = false)
+        when (val st = pengurusState) {
+            UiState.Loading -> item { LoadingBox() }
+            is UiState.Error -> item { ErrorBox(st.message, onRetry = { vm.loadKepengurusan(periode) }) }
+            is UiState.Success -> {
+                val k = st.data
+                item {
+                    Spacer(Modifier.height(12.dp))
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(k.periods) { p ->
+                            val active = p.label == k.selectedPeriod
+                            Text(
+                                p.label,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (active) Color.White else KmidColors.Blue,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .background(if (active) KmidColors.Blue else KmidColors.BlueSoft)
+                                    .clickable { periode = p.startYear }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+                if (k.pembina.isEmpty() && k.bph.isEmpty() && k.kadiv.isEmpty()) {
+                    item { EmptyBox("Struktur kepengurusan belum dipublikasikan.") }
+                }
+                if (k.pembina.isNotEmpty()) {
+                    item { GroupHeader("Pembina Komunitas", Icons.Filled.Star) }
+                    item { PengurusGrid(k.pembina, highlight = true) }
+                }
+                if (k.bph.isNotEmpty()) {
+                    item { GroupHeader("Badan Pengurus Harian (BPH)", Icons.Filled.Person) }
+                    item { PengurusGrid(k.bph, highlight = true) }
+                }
+                if (k.kadiv.isNotEmpty()) {
+                    item { GroupHeader("Koordinator Divisi", Icons.Filled.Person) }
+                    item { PengurusGrid(k.kadiv) }
+                }
+            }
         }
 
         item {
