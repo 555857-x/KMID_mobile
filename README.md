@@ -1,33 +1,48 @@
-# KMID Mobile (PAD 24)
+# KMID Mobile
 
-Aplikasi Android Jetpack Compose untuk 4 layar publik: Beranda, About, Activities, Impact.
-Navigasi lewat menu hamburger di `MainActivity` (sesuai slide "7 Activity").
+Aplikasi Android untuk pengunjung dan pendaftar Komunitas Mahasiswa Inovasi Digital (KMID) UGM. Proyek UAS Praktikum Pemrograman Perangkat Bergerak Dasar, kelas B2.
 
-## Cara buka
-1. Android Studio (Ladybug atau lebih baru) -> File -> Open -> pilih folder `kmid-mobile`.
-2. Tunggu Gradle sync (Android Studio akan mengunduh Gradle 8.11.1, AGP 8.7.3, Kotlin 2.0.21).
-3. Run di emulator/HP, minSdk 26.
+Admin dan staf manajerial tetap memakai website KMID (Laravel). Aplikasi ini mengambil data dari API website tersebut.
+
+## Fitur
+**Pengunjung (tanpa login)**
+- Beranda, About (struktur kepengurusan dari server), Activities (simpan agenda ke kalender), Impact
+- Information, daftar berita dengan filter kategori, tag, dan pencarian, detail berita
+- Join KMID dan unduh guidebook
+
+**Pendaftar**
+- Daftar akun dengan email UGM dan verifikasi kode OTP, masuk, lupa kata sandi
+- Formulir open recruitment tiga langkah: data diri, pilihan divisi, berkas dan kontak (unggah CV)
+- Status pendaftaran, pilih slot wawancara, pengumuman, unggah surat komitmen, riwayat, konfirmasi lewat WhatsApp
+
+## Teknologi
+Kotlin, Jetpack Compose (Material 3), Navigation Compose, ViewModel + StateFlow, Retrofit + OkHttp + Gson, Coil. Autentikasi memakai token Laravel Sanctum.
+
+## Cara menjalankan
+1. Jalankan backend website KMID di laptop: `php artisan serve` (port 8000).
+2. Buka folder proyek ini di Android Studio, tunggu Gradle sync.
+3. Run di emulator. Alamat API sudah diatur ke `http://10.0.2.2:8000/api/v1/` di `app/build.gradle.kts` (`BASE_URL`).
+4. Untuk HP fisik, ganti `BASE_URL` ke IP laptop di jaringan yang sama.
 
 ## Struktur
 ```
 app/src/main/java/com/pad24/kmidmobile/
-  MainActivity.kt              drawer + NavHost
-  data/model/KmidContent.kt    model data
-  data/Sa mpleContent.kt        DATA CONTOH, ganti dengan isi asli / API
-  ui/theme/Theme.kt            warna & tipografi
-  ui/components/               TopBar, Hero, SectionHeader, StatCard, Chip, Footer
-  ui/navigation/KmidNav.kt     daftar menu + isi drawer
-  ui/screens/                  BerandaScreen, AboutScreen, ActivitiesScreen, ImpactScreen
+  MainActivity.kt        drawer + NavHost
+  data/remote/           KmidApi, ApiClient, ApiModels, TokenStore
+  ui/viewmodel/          AuthViewModel, BeritaViewModel, KontenViewModel, OprecViewModel, UiState
+  ui/screens/            layar pengunjung, auth/, PortalPendaftarScreen
+  ui/components/         komponen yang dipakai ulang
+  ui/theme/Theme.kt      warna dan tipografi
 ```
 
-## Aset
-`res/drawable-nodpi/` berisi logo, ikon K, foto gedung, dan foto LIDM yang dipotong dari ekspor PNG Figma.
-Untuk kualitas terbaik, ekspor ulang langsung dari Figma (SVG/PNG 3x) dengan nama file yang sama.
+## Tautan
+- Video demo: https://youtu.be/CtxMvamJylw
+- APK: lihat halaman Releases repo ini
 
-## Yang perlu disesuaikan
-- Font: desain memakai Plus Jakarta Sans. Taruh .ttf di `res/font` lalu set di `ui/theme/Theme.kt`.
-- Ikon sosmed footer masih huruf (IG/YT/X/TT). Ganti dengan vektor dari Figma.
-- Jawaban FAQ belum ada di desain. Isi di `SampleContent.faqs`.
-- Agenda selain bulan Mei, nama pengurus, dan kartu Prestasi LIDM masih dummy dari desain.
-- Tombol Join KMID masih Toast; nanti arahkan ke LoginActivity / JoinKmidActivity.
-- Tahap berikut: ViewModel + Repository (Room cache + Retrofit) sesuai slide arsitektur.
+## Tim
+| Nama | NIM | Peran |
+|---|---|---|
+| Muhammad Ardra Wirya Krisnayadi Putra | 25/555857/SV/25856 | Project Manager |
+| Ahmad Tariq Hifzhillah | 25/564644/SV/26849 | UI/UX |
+| Kenzie Ahmad Haidar | 25/566597/SV/27101 | Front End |
+| Ganendra Allexa Sava | 25/567684/SV/27231 | Back End |
