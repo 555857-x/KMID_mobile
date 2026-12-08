@@ -1,5 +1,21 @@
 package com.pad24.kmidmobile.ui.screens
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.ui.platform.LocalContext
+import com.pad24.kmidmobile.ui.components.BeritaCard
+import com.pad24.kmidmobile.ui.components.InfoKompetisiCard
+import com.pad24.kmidmobile.ui.components.EmptyBox
+import com.pad24.kmidmobile.ui.components.ErrorBox
+import com.pad24.kmidmobile.ui.components.LoadingBox
+import com.pad24.kmidmobile.ui.viewmodel.KontenViewModel
+import com.pad24.kmidmobile.ui.viewmodel.UiState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,9 +39,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,15 +47,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.pad24.kmidmobile.data.SampleContent
-import com.pad24.kmidmobile.data.model.InfoKompetisi
 import com.pad24.kmidmobile.data.model.Tone
 import com.pad24.kmidmobile.ui.components.ColoredTitle
 import com.pad24.kmidmobile.ui.components.DrawableHeroBackground
-import com.pad24.kmidmobile.ui.components.KBadge
 import com.pad24.kmidmobile.ui.components.KmidButton
-import com.pad24.kmidmobile.ui.components.KmidCard
 import com.pad24.kmidmobile.ui.components.KmidFooter
-import com.pad24.kmidmobile.ui.components.Pagination
 import com.pad24.kmidmobile.ui.components.SectionTitle
 import com.pad24.kmidmobile.ui.components.Tag
 import com.pad24.kmidmobile.ui.components.TitlePart
@@ -55,14 +64,37 @@ import com.pad24.kmidmobile.ui.theme.KmidColors
  * Hero -> Open Recruitment & Pengumuman Resmi (biru) -> Info Kompetisi Nasional (paginasi) -> Footer.
  */
 @Composable
-fun InformationScreen(onNavigate: (Screen) -> Unit, onJoinClick: () -> Unit) {
-    var page by rememberSaveable { mutableIntStateOf(1) } // Halaman 2 aktif sesuai desain
-    val competitions = SampleContent.nationalCompetitions
-    val pageCount = competitions.size
-    val currentComp = competitions.getOrElse(page) { competitions.first() }
+fun InformationScreen(
+    onNavigate: (Screen) -> Unit,
+    onJoinClick: () -> Unit,
+    onOpenBerita: (slug: String) -> Unit = {},
+    vm: KontenViewModel = viewModel(),
+) {
+    LaunchedEffect(Unit) { vm.loadInformation() }
+    val context = LocalContext.current
+    val info by vm.information.collectAsStateWithLifecycle()
 
     LazyColumn {
         item { InformationHero() }
+
+        // Berita terbaru (carousel): berita unggulan dulu, maks 5. Sumber: admin web > Berita.
+        item {
+            Spacer(Modifier.height(32.dp))
+            SectionTitle("Berita terbaru", color = KmidColors.Blue, uppercase = false)
+            Spacer(Modifier.height(16.dp))
+            when (val s = info) {
+                UiState.Loading -> LoadingBox()
+                is UiState.Error -> ErrorBox(s.message, onRetry = { vm.loadInformation() })
+                is UiState.Success -> LazyRow(
+                    contentPadding = PaddingValues(end = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(0.dp),
+                ) {
+                    items(s.data.carousel, key = { it.id }) { b ->
+                        BeritaCard(b, onClick = { onOpenBerita(b.slug) }, modifier = Modifier.width(320.dp))
+                    }
+                }
+            }
+        }
 
         item { OpenRecruitmentSection(onJoinClick = onJoinClick) }
 
@@ -72,10 +104,28 @@ fun InformationScreen(onNavigate: (Screen) -> Unit, onJoinClick: () -> Unit) {
             Spacer(Modifier.height(20.dp))
         }
 
+        // Info kompetisi = data menu admin Info Kompetisi + berita kategori "kompetisi".
+        val infoKompetisi = (info as? UiState.Success)?.data?.infoKompetisi.orEmpty()
+        items(infoKompetisi, key = { "info-${it.id}" }) { i ->
+            InfoKompetisiCard(i, onOpenLink = { url -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) })
+            Spacer(Modifier.height(14.dp))
+        }
+        val kompetisi = (info as? UiState.Success)?.data?.kompetisi.orEmpty()
+        if (info is UiState.Success && kompetisi.isEmpty() && infoKompetisi.isEmpty()) {
+            item { EmptyBox("Belum ada info kompetisi.") }
+        }
+        items(kompetisi, key = { "komp-${it.id}" }) { b ->
+            BeritaCard(b, onClick = { onOpenBerita(b.slug) })
+            Spacer(Modifier.height(14.dp))
+        }
         item {
-            CompetitionCard(currentComp, onJoinClick = onJoinClick)
-            Spacer(Modifier.height(20.dp))
-            Pagination(pageCount, page, onChange = { page = it })
+            KmidButton(
+                text = "Lihat semua berita →",
+                onClick = { onNavigate(Screen.Berita) },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                container = KmidColors.BlueSoft,
+                content = KmidColors.Blue,
+            )
         }
 
         item {
@@ -229,36 +279,6 @@ private fun OpenRecruitmentSection(onJoinClick: () -> Unit) {
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun CompetitionCard(comp: InfoKompetisi, onJoinClick: () -> Unit) {
-    KmidCard(Modifier.padding(horizontal = 20.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Tag(comp.tag, Tone.ORANGE)
-                Spacer(Modifier.weight(1f))
-                KBadge()
-            }
-            Text(
-                comp.title,
-                style = MaterialTheme.typography.titleLarge,
-                color = KmidColors.Ink,
-            )
-            Text(
-                comp.description,
-                style = MaterialTheme.typography.bodyMedium,
-                color = KmidColors.Muted,
-            )
-            Spacer(Modifier.height(4.dp))
-            KmidButton(
-                text = "Lihat Selengkapnya ↗",
-                onClick = onJoinClick,
-                modifier = Modifier.fillMaxWidth(),
-                container = KmidColors.Blue,
-            )
         }
     }
 }

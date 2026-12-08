@@ -36,6 +36,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.pad24.kmidmobile.ui.viewmodel.KontenViewModel
+import kotlinx.coroutines.launch
 import com.pad24.kmidmobile.data.SampleContent
 import com.pad24.kmidmobile.data.model.DivisionRequirement
 import com.pad24.kmidmobile.data.model.SelectionStep
@@ -56,18 +67,35 @@ import com.pad24.kmidmobile.ui.theme.KmidColors
  * Hero -> Stat Cards -> Timeline & Alur Seleksi -> Persyaratan Calon Anggota -> Footer.
  */
 @Composable
-fun JoinScreen(onNavigate: (Screen) -> Unit) {
-    var selectedDivisionName by remember { mutableStateOf("Media Creative") }
-    val divisions = SampleContent.divisionRequirements
+fun JoinScreen(onNavigate: (Screen) -> Unit, vm: KontenViewModel = viewModel()) {
+    LaunchedEffect(Unit) { vm.loadDivisi() }
+    val remote by vm.divisi.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+
+    // Divisi aktif dari admin web. Persyaratan kosong di server: pakai teks bawaan aplikasi.
+    val divisions = remote?.divisi?.takeIf { it.isNotEmpty() }?.map { d ->
+        val bawaan = SampleContent.divisionRequirements.find { it.divisionName == d.nama }
+        DivisionRequirement(
+            divisionName = d.nama,
+            description = d.ringkasan?.takeIf { it.isNotBlank() } ?: bawaan?.description.orEmpty(),
+            requirements = d.detail?.lines()?.map { it.trim().trimStart('-', '•', ' ') }?.filter { it.isNotBlank() }
+                ?.takeIf { it.isNotEmpty() } ?: bawaan?.requirements.orEmpty(),
+        )
+    } ?: SampleContent.divisionRequirements
+    var selectedDivisionName by rememberSaveable { mutableStateOf("Media Creative") }
     val currentDivision = divisions.find { it.divisionName == selectedDivisionName } ?: divisions.first()
+    val guidebook = remote?.guidebook
 
     val onApplyClick = {
         onNavigate(Screen.PortalPendaftar)
     }
 
-    LazyColumn {
+    LazyColumn(state = listState) {
         item {
-            JoinHero(onApplyClick = onApplyClick)
+            // Item 1 = judul Timeline & Alur Seleksi.
+            JoinHero(onApplyClick = onApplyClick, onAlurClick = { scope.launch { listState.animateScrollToItem(1) } })
         }
 
         item {
@@ -102,6 +130,16 @@ fun JoinScreen(onNavigate: (Screen) -> Unit) {
             )
             Spacer(Modifier.height(16.dp))
             RequirementCard(currentDivision)
+            if (guidebook?.url != null) {
+                Spacer(Modifier.height(12.dp))
+                KmidButton(
+                    text = "Unduh ${guidebook.title}" + (guidebook.fileSize?.let { " ($it)" } ?: ""),
+                    onClick = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(guidebook.url))) },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                    container = KmidColors.BlueSoft,
+                    content = KmidColors.Blue,
+                )
+            }
         }
 
         item {
@@ -112,7 +150,7 @@ fun JoinScreen(onNavigate: (Screen) -> Unit) {
 }
 
 @Composable
-private fun JoinHero(onApplyClick: () -> Unit) {
+private fun JoinHero(onApplyClick: () -> Unit, onAlurClick: () -> Unit) {
     DrawableHeroBackground {
         Column(
             Modifier
@@ -149,7 +187,7 @@ private fun JoinHero(onApplyClick: () -> Unit) {
                 )
                 KmidButton(
                     text = "Lihat Alur & Persyaratan ↗",
-                    onClick = { /* Scroll down / action */ },
+                    onClick = onAlurClick,
                     modifier = Modifier.fillMaxWidth(),
                     container = KmidColors.Blue,
                 )

@@ -1,5 +1,17 @@
 package com.pad24.kmidmobile.ui.screens
 
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import coil.compose.AsyncImage
+import com.pad24.kmidmobile.data.remote.BeritaDto
+import com.pad24.kmidmobile.ui.components.EmptyBox
+import com.pad24.kmidmobile.ui.components.ErrorBox
+import com.pad24.kmidmobile.ui.components.LoadingBox
+import com.pad24.kmidmobile.ui.components.kategoriTone
+import com.pad24.kmidmobile.ui.viewmodel.KontenViewModel
+import com.pad24.kmidmobile.ui.viewmodel.UiState
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -48,7 +60,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pad24.kmidmobile.R
 import com.pad24.kmidmobile.data.SampleContent
-import com.pad24.kmidmobile.data.model.Activity
 import com.pad24.kmidmobile.data.model.Agenda
 import com.pad24.kmidmobile.data.model.Program
 import com.pad24.kmidmobile.data.model.Tone
@@ -66,21 +77,26 @@ import com.pad24.kmidmobile.ui.navigation.Screen
 import com.pad24.kmidmobile.ui.theme.KmidColors
 import java.util.Calendar
 
-private const val GALLERY_PER_PAGE = 2
 
 /**
  * Activities: hero -> Programs -> Linimasa Agenda (tab Mar–Jun, simpan ke Google Calendar)
  * -> Galeri Aktivitas & Dokumentasi (paginasi) -> footer.
  */
 @Composable
-fun ActivitiesScreen(onNavigate: (Screen) -> Unit) {
+fun ActivitiesScreen(
+    onNavigate: (Screen) -> Unit,
+    onOpenBerita: (slug: String) -> Unit = {},
+    vm: KontenViewModel = viewModel(),
+) {
     val context = LocalContext.current
     var month by rememberSaveable { mutableStateOf("Mei") }
-    var page by rememberSaveable { mutableIntStateOf(0) }
+    var page by rememberSaveable { mutableIntStateOf(0) } // 0-based untuk Pagination, API 1-based
     val agendas = SampleContent.agendas.filter { it.monthShort == month }
-    val gallery = SampleContent.activities
-    val pageCount = (gallery.size + GALLERY_PER_PAGE - 1) / GALLERY_PER_PAGE
-    val shown = gallery.drop(page * GALLERY_PER_PAGE).take(GALLERY_PER_PAGE)
+
+    // Galeri = berita kategori kegiatan + prestasi dari backend (5 per halaman).
+    LaunchedEffect(page) { vm.loadActivities(page + 1) }
+    val galeriState by vm.activities.collectAsStateWithLifecycle()
+    val galeri = (galeriState as? UiState.Success)?.data
 
     LazyColumn {
         item {
@@ -120,11 +136,16 @@ fun ActivitiesScreen(onNavigate: (Screen) -> Unit) {
                 Text(SampleContent.GALLERY_INTRO, style = MaterialTheme.typography.bodyMedium, color = KmidColors.Muted)
             }
         }
-        items(shown.size, key = { "act-$page-$it" }) { i ->
-            ActivityPhotoCard(shown[i])
+        when (val g = galeriState) {
+            UiState.Loading -> item { LoadingBox() }
+            is UiState.Error -> item { ErrorBox(g.message, onRetry = { vm.loadActivities(page + 1) }) }
+            is UiState.Success -> if (g.data.galeri.isEmpty()) item { EmptyBox("Belum ada dokumentasi kegiatan.") }
+        }
+        items(galeri?.galeri.orEmpty(), key = { "act-${it.id}" }) { b ->
+            ActivityPhotoCard(b, onClick = { onOpenBerita(b.slug) })
             Spacer(Modifier.height(14.dp))
         }
-        item { Pagination(pageCount, page, onChange = { page = it }) }
+        item { Pagination(galeri?.galeriMeta?.lastPage ?: 1, page, onChange = { page = it }) }
 
         item {
             Spacer(Modifier.height(32.dp))
@@ -265,13 +286,21 @@ private fun AgendaRow(a: Agenda, onSave: () -> Unit) {
 
 /** Kartu foto dengan gradasi gelap, tag, lokasi, judul, deskripsi. */
 @Composable
-private fun ActivityPhotoCard(a: Activity) {
-    Box(Modifier.padding(horizontal = 20.dp).fillMaxWidth().height(260.dp).clip(RoundedCornerShape(16.dp))) {
-        // Foto sementara sama untuk semua kartu. Ganti per kegiatan.
-        Image(
-            painterResource(R.drawable.img_lidm),
-            contentDescription = null,
+private fun ActivityPhotoCard(b: BeritaDto, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .padding(horizontal = 20.dp)
+            .fillMaxWidth()
+            .height(260.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
+    ) {
+        AsyncImage(
+            model = b.coverUrl,
+            contentDescription = b.judul,
             contentScale = ContentScale.Crop,
+            placeholder = painterResource(R.drawable.img_lidm),
+            error = painterResource(R.drawable.img_lidm),
             modifier = Modifier.matchParentSize(),
         )
         Box(
@@ -284,14 +313,16 @@ private fun ActivityPhotoCard(a: Activity) {
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Tag(a.tag, a.tagTone, filled = a.tagTone != Tone.DARK)
-                if (a.place != null) {
+                Tag(b.badge.ifBlank { b.kategoriLabel }, kategoriTone(b.kategori), filled = true)
+                if (!b.lokasi.isNullOrBlank()) {
                     Spacer(Modifier.width(8.dp))
-                    Text(a.place, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
+                    Text(b.lokasi, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f), maxLines = 1)
                 }
             }
-            Text(a.title, style = MaterialTheme.typography.titleLarge, color = Color.White)
-            Text(a.description, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f))
+            Text(b.judul, style = MaterialTheme.typography.titleLarge, color = Color.White, maxLines = 2)
+            b.ringkasan?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.85f), maxLines = 2)
+            }
         }
     }
 }
